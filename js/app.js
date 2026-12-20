@@ -14,7 +14,7 @@ import { createBookView } from './bookview.js';
 import * as Notify from './notify.js';
 import * as OneDrive from './onedrive.js';
 
-const VERSION = '1.16.1'; // sw.js の VERSION と合わせる
+const VERSION = '1.16.2'; // sw.js の VERSION と合わせる
 const $ = (s, root = document) => root.querySelector(s);
 const editor = $('#editor');
 const preview = $('#preview');
@@ -22,7 +22,7 @@ const panel = $('#panel');
 const proofLayer = $('#proofLayer');
 
 const DEFAULTS = {
-  theme: 'paper', font: 'mincho', fontSize: 20, lineHeight: 1.8, cols: 0, vertical: false,
+  theme: 'paper', font: 'mincho', fontSize: 20, lineHeight: 1.8, cols: 0, vertical: true,
   genkoCols: 20, genkoRows: 20, chapters: true, autoIndent: true, tabFullwidth: true,
   typewriter: false, wakeLock: true, focusStatus: true, autoSyncMin: 5, fileSort: 'name',
   proofCats: { ...Proof.DEFAULT_CATS }, proofDialogue: true, proofMaxLen: 120,
@@ -484,6 +484,7 @@ async function openDoc(id, { focus = true } = {}) {
   }
   const d = await db.get('docs', id);
   if (!d || d.trashed) return false;
+  if (S.booting) d.vertical = true; // 起動して最初に開く原稿は、必ず縦書きで表示する
   S.doc = d;
   S.savedContent = d.content;
   S.firstEdit = true;
@@ -2178,7 +2179,6 @@ async function openSettings(section) {
       field('文字の大きさ', ...range('fontSize', 12, 48, 1, 'px')),
       field('行間', ...range('lineHeight', 1.2, 2.6, 0.1)),
       field('1行の文字数', select('cols', [[0, '画面いっぱい'], [20, '20字'], [30, '30字'], [40, '40字'], [50, '50字']])),
-      check('vertical', '新しく開く原稿を縦書きにする'),
       check('typewriter', 'タイプライター表示（入力中の行を画面の中ほどに保つ）'),
       h('label', { class: 'field check' },
         h('input', { type: 'checkbox', checked: !!st.fullscreen, onchange: (e) => setFullscreen(e.target.checked) }),
@@ -2885,6 +2885,8 @@ async function start() {
     await db.kvSet('sync', S.sync);
     toast(od.ok ? 'OneDrive につながりました。原稿を読み込みます' : `OneDrive につなげませんでした：${od.message}`, od.ok ? 4000 : 9000);
   }
+  S.booting = true;
+  S.settings.vertical = true; // 横書きに決めた原稿のほかは、すべて縦書き
   if (!await handleLaunchParams()) {
     // 前に書いていた原稿を、前に書いていた場所（カーソルの位置）から開く
     const lastId = await db.kvGet('lastDocId');
@@ -2895,6 +2897,8 @@ async function start() {
       else await createDoc({ name: 'はじめに', content: WELCOME, caret: 0 });
     }
   }
+
+  S.booting = false;
 
   S.unsynced = await hasUnsynced();
   if (Sync.isConfigured(S.sync)) {
