@@ -15,7 +15,7 @@ import * as Notify from './notify.js';
 import * as OneDrive from './onedrive.js';
 import * as DeviceFS from './androidfs.js';
 
-const VERSION = '1.17.0'; // sw.js の VERSION と合わせる
+const VERSION = '1.17.1'; // sw.js の VERSION と合わせる
 const $ = (s, root = document) => root.querySelector(s);
 const editor = $('#editor');
 const preview = $('#preview');
@@ -2086,7 +2086,16 @@ async function openSettings(section) {
   // アプリ版：端末の OneDrive アプリのフォルダを、ほかのアプリと同じように選んで読み書きする
   const devMode = () => cfg.mode === 'device';
   const devLabel = h('p', { class: 'hint' }, cfg.deviceName ? `選んだフォルダ：${cfg.deviceName}` : 'フォルダはまだ選ばれていません。');
+  // 新しいアプリ版の中でだけ使える。それ以外（古いアプリ・Chrome）では、理由と直し方を出す
+  const inApp = /; wv\)/.test(navigator.userAgent);
+  const devMissing = DeviceFS.supported() ? null : h('div', {},
+    h('p', { class: 'hint', style: 'color:var(--accent)' }, inApp
+      ? 'このアプリは古い版のため、端末の OneDrive フォルダを選べません。下のボタンで新しいアプリ（build-6 以降）を入れ直してください（上から入れれば原稿は消えません）。'
+      : 'いまは Chrome で開いているため、端末の OneDrive フォルダを選べません。アプリ版（pomnote アプリ）を入れて、そちらで開いてください。'),
+    h('div', { class: 'row' }, h('a', { class: 'button primary', href: 'https://github.com/aji-daze/pomnote-android/releases/latest/download/pomnote.apk', target: '_blank', rel: 'noopener' }, '新しいアプリを入れる')),
+    h('p', { class: 'hint' }, `確認用：画面の版 ${VERSION}・${inApp ? 'アプリの中' : 'ブラウザ'}・フォルダの窓口 なし`));
   const devBox = h('div', { hidden: !devMode() },
+    devMissing,
     h('p', { class: 'hint' }, '「フォルダを選ぶ」を押すと、Android のフォルダ選択画面が開きます。左上の ≡ から「OneDrive」を選び、OneDrive のいちばん上（Obsidian や 小説-執筆中 が見える場所）で「このフォルダを使用」→「許可」を押してください。以後はトークンなしで、OneDrive の .md／.txt を直接読み書きします。'),
     devLabel,
     h('div', { class: 'row' },
@@ -2114,7 +2123,7 @@ async function openSettings(section) {
       oninput: (e) => { cfg.exclude = e.target.value.split(/[、,，]/).map((s) => s.trim()).filter(Boolean); },
     })));
   const modes = [
-    ...(DeviceFS.supported() ? [['device', 'この端末の OneDrive フォルダ（おすすめ）']] : []),
+    ...(DeviceFS.supported() || /Android/i.test(navigator.userAgent) ? [['device', 'この端末の OneDrive フォルダ（おすすめ）']] : []),
     ['github', 'GitHub 経由'],
     ['onedrive', 'OneDrive に直接（Azure のアプリ登録が必要）'],
     ...(LocalFS.supported() || folderMode() ? [['folder', 'PC のフォルダを直接（パソコン）']] : []),
