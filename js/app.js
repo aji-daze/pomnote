@@ -13,8 +13,9 @@ import * as F from './formats.js';
 import { createBookView } from './bookview.js';
 import * as Notify from './notify.js';
 import * as OneDrive from './onedrive.js';
+import * as DeviceFS from './androidfs.js';
 
-const VERSION = '1.16.2'; // sw.js の VERSION と合わせる
+const VERSION = '1.17.0'; // sw.js の VERSION と合わせる
 const $ = (s, root = document) => root.querySelector(s);
 const editor = $('#editor');
 const preview = $('#preview');
@@ -2013,7 +2014,7 @@ async function openSettings(section) {
   const syncMsg = h('p', { class: 'hint' }, S.syncError ? `前回のエラー：${S.syncError}` : (await db.kvGet('lastSync')) ? `最終同期：${new Date(await db.kvGet('lastSync')).toLocaleString('ja-JP')}` : '');
   const saveSync = async () => { S.sync = { ...cfg, branch: cfg.branch || 'main' }; await db.kvSet('sync', S.sync); setSyncState(Sync.isConfigured(S.sync) ? 'pending' : 'none'); };
   const folderMode = () => cfg.mode === 'folder';
-  const githubBox = h('div', { hidden: folderMode() || cfg.mode === 'onedrive' },
+  const githubBox = h('div', { hidden: folderMode() || cfg.mode === 'onedrive' || cfg.mode === 'device' },
     h('p', { class: 'hint' }, '原稿用の非公開リポジトリと、そのリポジトリだけに書き込めるトークンを入れます。手順はセットアップ手順書を見てください。トークンはこの端末の中にだけ保存されます。'),
     syncInput('owner', 'ユーザー名', { placeholder: '例：aji-daze' }),
     syncInput('repo', 'リポジトリ', { placeholder: '例：pomera-data' }),
@@ -2082,9 +2083,44 @@ async function openSettings(section) {
       title: 'この名前のフォルダは、どの階層にあっても読みません（「、」区切り）。名前に【要保管】が付くものも読みません',
       oninput: (e) => { cfg.exclude = e.target.value.split(/[、,，]/).map((s) => s.trim()).filter(Boolean); },
     })));
-  const modes = [['github', 'GitHub 経由'], ['onedrive', 'OneDrive に直接（Azure のアプリ登録が必要）'], ...(LocalFS.supported() || folderMode() ? [['folder', 'PC のフォルダを直接（パソコン）']] : [])];
+  // アプリ版：端末の OneDrive アプリのフォルダを、ほかのアプリと同じように選んで読み書きする
+  const devMode = () => cfg.mode === 'device';
+  const devLabel = h('p', { class: 'hint' }, cfg.deviceName ? `選んだフォルダ：${cfg.deviceName}` : 'フォルダはまだ選ばれていません。');
+  const devBox = h('div', { hidden: !devMode() },
+    h('p', { class: 'hint' }, '「フォルダを選ぶ」を押すと、Android のフォルダ選択画面が開きます。左上の ≡ から「OneDrive」を選び、OneDrive のいちばん上（Obsidian や 小説-執筆中 が見える場所）で「このフォルダを使用」→「許可」を押してください。以後はトークンなしで、OneDrive の .md／.txt を直接読み書きします。'),
+    devLabel,
+    h('div', { class: 'row' },
+      h('button', {
+        class: 'primary',
+        onclick: async () => {
+          try {
+            const r = await DeviceFS.pick();
+            Object.assign(cfg, { mode: 'device', deviceName: r.name });
+            await saveSync();
+            devLabel.textContent = `選んだフォルダ：${r.name}`;
+            syncMsg.textContent = '確認中…（OneDrive が大きいと少しかかります）';
+            const t = await Sync.testConnection(S.sync);
+            syncMsg.textContent = t.warn ? `注意：${t.warn}` : `${t.info}「今すぐ同期」で原稿を読み込みます。`;
+          } catch (e) {
+            syncMsg.textContent = /cancel/i.test(e.message) ? '' : `フォルダを開けません：${e.message}`;
+          }
+        },
+      }, cfg.deviceName ? 'フォルダを選び直す' : 'フォルダを選ぶ')),
+    h('details', {}, h('summary', { class: 'hint' }, 'OneDrive が選択肢に出ないとき'),
+      h('p', { class: 'hint' }, 'OneDrive アプリを入れて、一度サインインしてください。それでも「フォルダを選ぶ」画面に出ない機種では、OneDrive がフォルダごとの許可に対応していません。その場合は「Autosync for OneDrive」などで OneDrive を端末のフォルダに同期し、そのフォルダを選んでください。')),
+    field('読まないフォルダ', h('input', {
+      type: 'text', value: (cfg.exclude?.length ? cfg.exclude : DeviceFS.DEFAULT_EXCLUDE).join('、'),
+      title: 'この名前のフォルダは、どの階層にあっても読みません（「、」区切り）。名前に【要保管】が付くものも読みません',
+      oninput: (e) => { cfg.exclude = e.target.value.split(/[、,，]/).map((s) => s.trim()).filter(Boolean); },
+    })));
+  const modes = [
+    ...(DeviceFS.supported() ? [['device', 'この端末の OneDrive フォルダ（おすすめ）']] : []),
+    ['github', 'GitHub 経由'],
+    ['onedrive', 'OneDrive に直接（Azure のアプリ登録が必要）'],
+    ...(LocalFS.supported() || folderMode() ? [['folder', 'PC のフォルダを直接（パソコン）']] : []),
+  ];
   const modeSelect = field('同期のしかた', h('select', {
-    onchange: (e) => { cfg.mode = e.target.value; githubBox.hidden = folderMode() || odMode(); folderBox.hidden = !folderMode(); odBox.hidden = !odMode(); syncMsg.textContent = ''; },
+    onchange: (e) => { cfg.mode = e.target.value; githubBox.hidden = folderMode() || odMode() || devMode(); folderBox.hidden = !folderMode(); odBox.hidden = !odMode(); devBox.hidden = !devMode(); syncMsg.textContent = ''; },
   }, modes.map(([v, label]) => h('option', { value: v, selected: (cfg.mode || 'github') === v }, label))));
 
   // 辞書
@@ -2229,6 +2265,7 @@ async function openSettings(section) {
       githubBox,
       folderBox,
       odBox,
+      devBox,
       field('自動同期', select('autoSyncMin', [[2, '2分ごと'], [5, '5分ごと'], [15, '15分ごと'], [60, '1時間ごと'], [0, 'しない（Ctrl+S のときだけ）']])),
       h('div', { class: 'row' },
         h('button', { class: 'primary', onclick: async () => { await saveSync(); toast('保存しました'); } }, '保存'),
@@ -2469,7 +2506,7 @@ async function doSync({ manual = false, force = false } = {}) {
   const folder = Sync.isFolderMode(S.sync);
   if (folder && !await ensureFolderPermission(manual)) return;
   S.lastSyncTry = Date.now();
-  if (!folder && !navigator.onLine) {
+  if (!folder && !Sync.isDeviceMode(S.sync) && !navigator.onLine) { // 端末の OneDrive は、保存済みの分ならオフラインでも読める
     setSyncState('offline');
     if (manual) toast('オフラインです。つながったら自動で同期します');
     return;
@@ -2494,7 +2531,7 @@ async function doSync({ manual = false, force = false } = {}) {
     if (st.pulled) parts.push(`受信${st.pulled}`);
     if (st.deleted) parts.push(`削除${st.deleted}`);
     if (st.conflicts.length) {
-      const other = folder ? 'フォルダ側の版を「(競合 ファイル版 …)」' : Sync.isOneDriveMode(S.sync) ? 'OneDrive 側の版を「(競合 OneDrive版 …)」' : 'PC側の版を「(競合 PC版 …)」';
+      const other = folder ? 'フォルダ側の版を「(競合 ファイル版 …)」' : (Sync.isOneDriveMode(S.sync) || Sync.isDeviceMode(S.sync)) ? 'OneDrive 側の版を「(競合 OneDrive版 …)」' : 'PC側の版を「(競合 PC版 …)」';
       toast(`両方で書き換えられた原稿が${st.conflicts.length}件ありました。${other}として残しました`, 8000, ['一覧', openFiles]);
     } else if (manual || parts.length) {
       toast(parts.length ? `同期しました（${parts.join('・')}）` : '同期済みです', 2000);
@@ -2522,7 +2559,7 @@ function onPulled(id, oldContent, newContent) {
     S.savedContent = newContent;
     if (!focused) editor.blur();
     updateStats();
-    toast(Sync.isFolderMode(S.sync) ? 'フォルダ側（Obsidian など）での変更を取り込みました' : Sync.isOneDriveMode(S.sync) ? 'OneDrive 側での変更を取り込みました' : 'PCでの変更を取り込みました', 2500);
+    toast(Sync.isFolderMode(S.sync) ? 'フォルダ側（Obsidian など）での変更を取り込みました' : (Sync.isOneDriveMode(S.sync) || Sync.isDeviceMode(S.sync)) ? 'OneDrive 側での変更を取り込みました' : 'PCでの変更を取り込みました', 2500);
     if (S.clips.includes(id)) db.get('docs', id).then((d) => d && Notify.showClip(d, { force: true }));
   } else {
     // 取り込む瞬間に書き足していた: 次の同期で両方の版を残す
@@ -2533,7 +2570,7 @@ function onPulled(id, oldContent, newContent) {
 
 async function onTrashed(id) {
   if (S.doc?.id !== id) return;
-  toast(`この原稿は${Sync.isFolderMode(S.sync) ? 'フォルダ' : Sync.isOneDriveMode(S.sync) ? 'OneDrive ' : 'PC'}側で削除されたため、ゴミ箱に移しました`, 5000);
+  toast(`この原稿は${Sync.isFolderMode(S.sync) ? 'フォルダ' : (Sync.isOneDriveMode(S.sync) || Sync.isDeviceMode(S.sync)) ? 'OneDrive ' : 'PC'}側で削除されたため、ゴミ箱に移しました`, 5000);
   await openFallback();
 }
 
